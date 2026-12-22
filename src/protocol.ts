@@ -7,11 +7,21 @@ export interface CodexTokenAlert {
   message: string
 }
 
+export interface ManagedAccountExpiry {
+  email: string
+  exp: string | null
+  remaining_seconds: number | null
+  status: 'ok' | 'expiring' | 'expired' | 'unknown'
+  source: 'orca-managed' | 'system'
+}
+
 export interface CodexTokenAlertsPayload {
   updated_at: string | null
   alerts: CodexTokenAlert[]
+  accounts: ManagedAccountExpiry[]
   available: boolean
   error?: string
+  accounts_error?: string
 }
 
 export {}
