@@ -1,0 +1,33 @@
+{
+  "manifestVersion": 2,
+  "id": "codex-token-alerts",
+  "name": "Codex Token Alerts",
+  "version": "0.1.0",
+  "description": "Shows Codex token expiry reminders from codex-token-sync in Orca.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "alerts",
+        "title": "Codex Token Alerts",
+        "icon": "bell",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "codex-token-alert",
+        "text": "Codex token",
+        "icon": "bell",
+        "tone": "warning",
+        "tooltip": "Codex token expiry reminders"
+      }
+    ]
+  }
+}
