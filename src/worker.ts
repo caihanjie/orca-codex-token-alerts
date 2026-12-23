@@ -1,8 +1,10 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { Buffer } from 'node:buffer'
+import { execFile } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { promisify } from 'node:util'
 import type {
   CodexTokenAlert,
   CodexTokenAlertsPayload,
@@ -12,22 +14,44 @@ import type {
 const STATUS_BAR_ID = 'codex-token-alert'
 const POLL_MS = 30_000
 const ALERT_THRESHOLD_SECONDS = 3 * 24 * 3600
+const PYTHON_BIN = '/usr/bin/python3'
 const DEFAULT_TARGET_EMAILS = [
   'suixuan1128@gmail.com',
   'wenjiawen0707@gmail.com',
   'senzai2613@gmail.com'
 ]
+const execFileAsync = promisify(execFile)
 
 let timer: ReturnType<typeof setInterval> | undefined
 let lastSignature = ''
+let activeAction: string | null = null
 
 type AlertsPayload = Omit<CodexTokenAlertsPayload, 'accounts' | 'accounts_error'>
+
+interface AccountTimes {
+  last_sync_at?: string
+  last_refresh_at?: string
+}
+
+function stateDir(): string {
+  const stateHome = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state')
+  return path.join(stateHome, 'codex-token-sync')
+}
 
 function alertFilePath(): string {
   const override = process.env.CODEX_TOKEN_SYNC_ALERT_FILE
   if (override) return override
-  const stateHome = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state')
-  return path.join(stateHome, 'codex-token-sync', 'alert.json')
+  return path.join(stateDir(), 'alert.json')
+}
+
+function accountTimesFilePath(): string {
+  const override = process.env.CODEX_TOKEN_SYNC_ACCOUNT_TIMES_FILE
+  if (override) return override
+  return path.join(stateDir(), 'account-times.json')
+}
+
+function syncScriptPath(): string {
+  return path.join(os.homedir(), '.local', 'codex-token-sync', 'codex-token-sync.py')
 }
 
 function configFilePath(): string {
@@ -69,6 +93,16 @@ async function readTargetEmails(): Promise<string[]> {
     }
   } catch {}
   return DEFAULT_TARGET_EMAILS
+}
+
+async function readAccountTimes(): Promise<Record<string, AccountTimes>> {
+  try {
+    const raw = await readFile(accountTimesFilePath(), 'utf8')
+    const parsed = JSON.parse(raw) as { accounts?: Record<string, AccountTimes> }
+    return parsed.accounts && typeof parsed.accounts === 'object' ? parsed.accounts : {}
+  } catch {
+    return {}
+  }
 }
 
 function decodeJwt(token: unknown): Record<string, unknown> | null {
@@ -123,7 +157,7 @@ function accountExpiry(
   tokens: Record<string, unknown>,
   source: ManagedAccountExpiry['source'],
   now: number
-): ManagedAccountExpiry {
+): Omit<ManagedAccountExpiry, 'last_sync_at' | 'last_refresh_at'> {
   const expClaims = decodeJwt(tokens.access_token)
   const expValue = expClaims?.exp
   if (typeof expValue !== 'number' || !Number.isFinite(expValue)) {
@@ -145,7 +179,7 @@ async function loadAccounts(): Promise<{ accounts: ManagedAccountExpiry[]; error
   const targets = await readTargetEmails()
   const targetSet = new Set(targets)
   const now = Date.now() / 1000
-  const found = new Map<string, ManagedAccountExpiry>()
+  const found = new Map<string, Omit<ManagedAccountExpiry, 'last_sync_at' | 'last_refresh_at'>>()
   for (const candidate of await authCandidates()) {
     let parsed: { tokens?: Record<string, unknown>; email?: unknown }
     try {
@@ -165,9 +199,16 @@ async function loadAccounts(): Promise<{ accounts: ManagedAccountExpiry[]; error
       found.set(email, item)
     }
   }
+  const times = await readAccountTimes()
   const accounts = targets.flatMap((email) => {
     const account = found.get(email)
-    return account ? [account] : []
+    if (!account) return []
+    const time = times[email] ?? {}
+    return [{
+      ...account,
+      last_sync_at: typeof time.last_sync_at === 'string' ? time.last_sync_at : null,
+      last_refresh_at: typeof time.last_refresh_at === 'string' ? time.last_refresh_at : null
+    }]
   })
   return { accounts }
 }
@@ -178,6 +219,37 @@ async function loadPayload(): Promise<CodexTokenAlertsPayload> {
     ...alertPayload,
     accounts: accountResult.accounts,
     ...(accountResult.error ? { accounts_error: accountResult.error } : {})
+  }
+}
+
+async function runAccountAction(email: string, kind: 'sync' | 'refresh'): Promise<void> {
+  const target = String(email ?? '').trim().toLowerCase()
+  const targets = new Set(await readTargetEmails())
+  if (!target || !targets.has(target)) {
+    throw new Error(`Account ${target || '(empty)'} is not managed by codex-token-sync`)
+  }
+  if (activeAction !== null) {
+    throw new Error('Another account operation is already running')
+  }
+  activeAction = `${kind}:${target}`
+  try {
+    const flag = kind === 'refresh' ? '--refresh-account' : '--fetch-account'
+    await execFileAsync(PYTHON_BIN, [syncScriptPath(), flag, target, '--quiet'], {
+      timeout: kind === 'refresh' ? 180_000 : 90_000,
+      maxBuffer: 1024 * 1024
+    })
+  } catch (err) {
+    const error = err as { stdout?: string; stderr?: string; message?: string; killed?: boolean }
+    const detail = [error.stderr, error.stdout, error.message]
+      .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+      .join(' ')
+      .trim()
+      .split(/\r?\n/)
+      .slice(-3)
+      .join(' ')
+    throw new Error(detail || `codex-token-sync ${kind} failed`)
+  } finally {
+    activeAction = null
   }
 }
 
@@ -216,7 +288,9 @@ async function refresh(orca: OrcaWorkerApi): Promise<CodexTokenAlertsPayload> {
   }
   const signature = JSON.stringify({
     alerts: payload.alerts.map((a) => [a.email, a.status, a.remaining_seconds, a.message]),
-    accounts: payload.accounts.map((a) => [a.email, a.exp, a.remaining_seconds, a.status]),
+    accounts: payload.accounts.map((a) => [
+      a.email, a.exp, a.remaining_seconds, a.status, a.last_sync_at, a.last_refresh_at
+    ]),
     updated_at: payload.updated_at
   })
   if (signature !== lastSignature) {
@@ -230,6 +304,14 @@ async function refresh(orca: OrcaWorkerApi): Promise<CodexTokenAlertsPayload> {
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('alerts.get', async () => refresh(orca))
+  orca.panels.handle('accounts.sync', async (input) => {
+    await runAccountAction(input?.email ?? '', 'sync')
+    return await refresh(orca)
+  })
+  orca.panels.handle('accounts.refresh', async (input) => {
+    await runAccountAction(input?.email ?? '', 'refresh')
+    return await refresh(orca)
+  })
   await refresh(orca)
   timer = setInterval(() => {
     void refresh(orca).catch((err) => orca.log(`refresh failed: ${String((err as Error)?.message ?? err)}`))

@@ -23,14 +23,18 @@ test('shows expiring alerts from the worker', async () => {
             exp: '2026-12-25T00:00:00Z',
             remaining_seconds: 86000,
             status: 'expiring',
-            source: 'orca-managed'
+            source: 'orca-managed',
+            last_sync_at: '2026-12-22T20:00:00Z',
+            last_refresh_at: '2026-12-22T19:00:00Z'
           },
           {
             email: 'wenjiawen0707@gmail.com',
             exp: '2027-01-01T02:25:19Z',
             remaining_seconds: 802316,
             status: 'ok',
-            source: 'orca-managed'
+            source: 'orca-managed',
+            last_sync_at: null,
+            last_refresh_at: null
           }
         ]
       })
@@ -39,7 +43,9 @@ test('shows expiring alerts from the worker', async () => {
   const view = await mount(panel, { host })
   assert.ok(view.find({ text: 'suixuan1128@gmail.com' }))
   assert.ok(view.find({ text: 'wenjiawen0707@gmail.com' }))
-  assert.ok(view.find({ text: 'Managed accounts on this Mac' }))
+  assert.ok(view.find({ text: '本机受管账号' }))
+  assert.ok(view.find({ text: '同步 token' }))
+  assert.ok(view.find({ text: '刷新 token' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()

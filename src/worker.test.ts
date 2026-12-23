@@ -58,7 +58,7 @@ test('reads alert file and updates status bar', async () => {
   }
 })
 
-test('reports local managed account expiry times', async () => {
+test('reports local managed account expiry times and sync timestamps', async () => {
   const dir = makeTempDir()
   const home = path.join(dir, 'codex-accounts', 'managed-1', 'home')
   fs.mkdirSync(home, { recursive: true })
@@ -81,9 +81,19 @@ test('reports local managed account expiry times', async () => {
       refresh_token: ''
     }
   }))
+  const timesFile = path.join(dir, 'account-times.json')
+  fs.writeFileSync(timesFile, JSON.stringify({
+    accounts: {
+      'wenjiawen0707@gmail.com': {
+        last_sync_at: '2026-12-22T20:00:00Z',
+        last_refresh_at: '2026-12-22T19:00:00Z'
+      }
+    }
+  }))
   process.env.CODEX_TOKEN_SYNC_ACCOUNTS_ROOT = dir
   process.env.CODEX_TOKEN_SYNC_CONFIG_FILE = writeConfig(dir)
   process.env.CODEX_TOKEN_SYNC_ALERT_FILE = path.join(dir, 'alert.json')
+  process.env.CODEX_TOKEN_SYNC_ACCOUNT_TIMES_FILE = timesFile
   try {
     const host = mockHost({ results: { 'statusBar.update': () => ({ ok: true }) } })
     const worker = await mountWorker(main, { host })
@@ -94,15 +104,19 @@ test('reports local managed account expiry times', async () => {
     assert.equal(wen.status, 'ok')
     assert.equal(wen.exp, new Date(exp * 1000).toISOString())
     assert.ok(wen.remaining_seconds > 0)
+    assert.equal(wen.last_sync_at, '2026-12-22T20:00:00Z')
+    assert.equal(wen.last_refresh_at, '2026-12-22T19:00:00Z')
     const sui = payload.accounts.find((a) => a.email === 'suixuan1128@gmail.com')
     assert.ok(sui)
     assert.equal(sui.source, 'system')
+    assert.equal(sui.last_sync_at, null)
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
   } finally {
     delete process.env.CODEX_TOKEN_SYNC_ACCOUNTS_ROOT
     delete process.env.CODEX_TOKEN_SYNC_CONFIG_FILE
     delete process.env.CODEX_TOKEN_SYNC_ALERT_FILE
+    delete process.env.CODEX_TOKEN_SYNC_ACCOUNT_TIMES_FILE
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

@@ -7,7 +7,9 @@ Shows the `codex-token-sync` reminders in Orca without OS desktop notifications.
 - Updates a status bar item:
   - hidden when there are no alerts;
   - warning "N Codex token expiring" or danger "N Codex token expired" otherwise, with the reminder text in the tooltip.
-- Adds a **Codex Token Alerts** right-sidebar panel listing each affected account and its `refresh <email>` command.
+- Adds a **Codex Token Alerts** right-sidebar panel.
+- Shows the three managed accounts on this Mac with expiry time / status (valid, expiring, expired), last sync time and last refresh time, all formatted in Beijing time (`Asia/Shanghai`).
+- Per-account buttons call `codex-token-sync.py --fetch-account <email>` (sync newest token without refreshing) or `--refresh-account <email>` (explicit refresh on 5090).
 
 ## Install on the Orca desktop machine (Mac)
 
